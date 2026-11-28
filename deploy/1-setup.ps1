@@ -238,7 +238,9 @@ Write-Ok 'SPA built.'
 
 # Copy SPA build output into wwwroot
 $distRoot      = Join-Path $spaDir 'dist'
-$distCandidate = Get-ChildItem $distRoot -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+# Pick the Angular project's output by name. Taking the first folder picked up stale leftovers (e.g. dist	est-out)
+# and silently published an empty wwwroot.
+$distCandidate = Get-Item (Join-Path $distRoot 'wealth-ledger-spa') -ErrorAction SilentlyContinue
 if (-not $distCandidate) { Write-Fail "No SPA build output found in $distRoot."; exit 1 }
 
 $browserPath = Join-Path $distCandidate.FullName 'browser'
@@ -248,6 +250,7 @@ $wwwroot = Join-Path $publishDir 'wwwroot'
 if (Test-Path $wwwroot) { Remove-Item $wwwroot -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $wwwroot | Out-Null
 Copy-Item (Join-Path $spaOut '*') $wwwroot -Recurse -Force
+if (-not (Test-Path (Join-Path $wwwroot 'index.html'))) { Write-Fail "SPA was not copied into $wwwroot (no index.html)."; exit 1 }
 
 # Copy the (large) AI model into wwwroot so the published app can serve it
 if (Test-Path $aiAssets) {
