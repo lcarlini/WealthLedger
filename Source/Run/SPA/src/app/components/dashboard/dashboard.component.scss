@@ -507,3 +507,21 @@
   padding: 24px;
   color: var(--mat-sys-on-surface-variant);
 }
+
+.refresh-btn mat-icon.spin { animation: wl-spin 0.9s linear infinite; }
+@keyframes wl-spin { to { transform: rotate(360deg); } }
+.updated-at { font-size: 0.8rem; color: var(--mat-sys-on-surface-variant); }
+
+.error-card mat-card-content {
+  display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+  mat-icon { color: var(--wl-loss); font-size: 32px; width: 32px; height: 32px; }
+  p { margin: 0.25rem 0 0; color: var(--mat-sys-on-surface-variant); }
+  button { margin-left: auto; }
+}
+
+.error-banner {
+  display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem; padding: 0.5rem 0.75rem;
+  border-radius: var(--wl-radius); color: var(--wl-loss);
+  background: color-mix(in srgb, var(--wl-loss) 12%, transparent);
+  button { margin-left: auto; }
+}

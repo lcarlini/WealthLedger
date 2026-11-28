@@ -106,6 +106,53 @@ public class CashFlowScheduleController : ControllerBase
         return await _service.GetSimulationMatrixAsync(fromYear, fromMonth, monthCount, startingBalance);
     }
 
+    /// <summary>Recurring monthly plan for a month (defaults to the current local month).</summary>
+    [HttpGet("plan")]
+    public async Task<Response<MonthlyPlanResponse>> GetPlanAsync([FromQuery] int? year, [FromQuery] int? month)
+    {
+        var today = Infrastructure.Services.LocalClock.Today();
+        var y = year is >= 2000 and <= 2100 ? year.Value : today.Year;
+        var m = month is >= 1 and <= 12 ? month.Value : today.Month;
+        return await _service.GetMonthlyPlanAsync(y, m);
+    }
+
+    /// <summary>New amount from a given month on; earlier months keep the old value.</summary>
+    [HttpPost("{id}/change-from")]
+    public async Task<Response<CashFlowScheduleItemResponse>> ChangeFromAsync(Guid id, [FromBody] ChangeScheduleItemRequest body)
+    {
+        if (body.Month is < 1 or > 12 || body.Year is < 2000 or > 2100)
+            return new Response<CashFlowScheduleItemResponse>([Error.ForField("Month", "Invalid month.")], HttpStatusCode.BadRequest);
+        if (body.Amount < 0)
+            return new Response<CashFlowScheduleItemResponse>([Error.ForField("Amount", "Amount must be zero or positive.")], HttpStatusCode.BadRequest);
+        if (body.Name?.Length > 200 || body.Category?.Length > 100)
+            return new Response<CashFlowScheduleItemResponse>([new Error("Name or category too long.")], HttpStatusCode.BadRequest);
+
+        try
+        {
+            var item = await _service.ChangeFromAsync(id, body.Year, body.Month, body.Amount, body.Name, body.Category);
+            if (item == null)
+                return new Response<CashFlowScheduleItemResponse>([new Error("Not found")], HttpStatusCode.NotFound);
+            return _mapper.Map<CashFlowScheduleItemResponse>(item);
+        }
+        catch (ArgumentException ex)
+        {
+            return new Response<CashFlowScheduleItemResponse>([new Error(ex.Message)], HttpStatusCode.BadRequest);
+        }
+    }
+
+    /// <summary>Stops an item after the given month (inclusive). Ending before it starts deletes it.</summary>
+    [HttpPost("{id}/end")]
+    public async Task<Response<CashFlowScheduleItemResponse?>> EndAsync(Guid id, [FromBody] EndScheduleItemRequest body)
+    {
+        if (body.Month is < 1 or > 12 || body.Year is < 2000 or > 2100)
+            return new Response<CashFlowScheduleItemResponse?>([Error.ForField("Month", "Invalid month.")], HttpStatusCode.BadRequest);
+        var existing = await _service.GetAsync(id);
+        if (existing == null)
+            return new Response<CashFlowScheduleItemResponse?>([new Error("Not found")], HttpStatusCode.NotFound);
+        var item = await _service.EndAtAsync(id, body.Year, body.Month);
+        return new Response<CashFlowScheduleItemResponse?>(item == null ? null : _mapper.Map<CashFlowScheduleItemResponse>(item));
+    }
+
     [HttpGet("proposed-card-installments")]
     public async Task<Response<IEnumerable<ProposedCardInstallmentResponse>>> GetProposedCardInstallmentsAsync()
     {

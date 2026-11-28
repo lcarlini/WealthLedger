@@ -8,6 +8,8 @@ export interface MarketDataResponse {
   fedFundsRate?: number;
   lastUpdatedFx?: string;
   lastUpdatedIndices?: string;
+  fxFetchedAt?: string;
   fxFromCache: boolean;
   indicesFromCache: boolean;
+  fxUnavailable?: boolean;
 }

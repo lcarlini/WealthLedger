@@ -1,3 +1,5 @@
+import { PLAN_EN, PLAN_PT } from './translations-plan';
+
 export type AppLanguage = 'pt' | 'en';
 
 export const TRANSLATIONS = {
@@ -457,9 +459,9 @@ export const TRANSLATIONS = {
     'dash.chartRates': 'Rate constellation',
     'dash.chartRatesHint': 'Annual rates of your strongest yielders',
     'dash.chartRatesSeries': 'Rate % a.a.',
-    'dash.chartRealPat': 'Patrimony after expenses',
-    'dash.chartRealPatHint': 'Gross growth vs net after planned outflows',
-    'dash.chartRealPatSeries': 'After expenses',
+    'dash.chartRealPat': 'Patrimony in real terms',
+    'dash.chartRealPatHint': 'Projected balance, nominal vs adjusted for inflation (IPCA)',
+    'dash.chartRealPatSeries': 'In today’s money (IPCA)',
     'dash.chartCashflow': 'Net cashflow pulse',
     'dash.chartCashflowHint': 'Income minus expenses each month (green = surplus)',
     'dash.chartCashflowSeries': 'Net cashflow',
@@ -467,6 +469,7 @@ export const TRANSLATIONS = {
     'dash.chartDebt': 'Monthly debt/expenses',
     'dash.chartIncome': 'Income',
     'dash.chartExpenses': 'Expenses',
+    ...PLAN_EN,
   },
   pt: {
     'nav.dashboard': 'Painel',
@@ -924,9 +927,9 @@ export const TRANSLATIONS = {
     'dash.chartRates': 'Constelação de taxas',
     'dash.chartRatesHint': 'Taxas anuais dos melhores rendimento',
     'dash.chartRatesSeries': 'Taxa % a.a.',
-    'dash.chartRealPat': 'Patrimônio após despesas',
-    'dash.chartRealPatHint': 'Crescimento bruto vs líquido após saídas planejadas',
-    'dash.chartRealPatSeries': 'Após despesas',
+    'dash.chartRealPat': 'Patrimônio real',
+    'dash.chartRealPatHint': 'Saldo projetado nominal vs descontada a inflação (IPCA)',
+    'dash.chartRealPatSeries': 'Em reais de hoje (IPCA)',
     'dash.chartCashflow': 'Pulso de fluxo de caixa',
     'dash.chartCashflowHint': 'Receita menos despesa por mês (verde = sobra)',
     'dash.chartCashflowSeries': 'Fluxo líquido',
@@ -934,6 +937,7 @@ export const TRANSLATIONS = {
     'dash.chartDebt': 'Dívidas/despesas do mês',
     'dash.chartIncome': 'Receitas',
     'dash.chartExpenses': 'Despesas',
+    ...PLAN_PT,
   },
 } as const;
 

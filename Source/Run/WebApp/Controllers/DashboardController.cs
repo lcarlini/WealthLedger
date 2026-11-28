@@ -18,9 +18,9 @@ public class DashboardController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<Response<DashboardResponse>> GetAsync([FromQuery] int projectionYears = 3)
+    public async Task<Response<DashboardResponse>> GetAsync([FromQuery] int projectionYears = 3, [FromQuery] bool refresh = false)
     {
         projectionYears = Math.Clamp(projectionYears, 1, 100);
-        return await _dashboardService.GetDashboardAsync(projectionYears);
+        return await _dashboardService.GetDashboardAsync(projectionYears, refresh);
     }
 }

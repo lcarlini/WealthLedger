@@ -42,9 +42,16 @@ public sealed class BudgetService(
 
         var all = await GetAllAsync();
         var spending = (await transactions.GetAllAsync())
-            .Where(t => t.Amount < 0 && t.Date.Year == year && t.Date.Month == month);
+            .Where(t => t.Amount < 0 && t.Date.Year == year && t.Date.Month == month && !IsTransfer(t));
         return Evaluate(all, spending, year, month);
     }
+
+    /// <summary>
+    /// Transfers (PIX/TED between own accounts, card bill payments) move money, they are not spending.
+    /// Counting them would also count every card purchase twice: once on the card, again when the bill is paid.
+    /// </summary>
+    public static bool IsTransfer(BankTransaction t) =>
+        string.Equals(t.Category, "Transfer", StringComparison.OrdinalIgnoreCase);
 
     public async Task<IReadOnlyList<string>> GetKnownCategoriesAsync()
     {

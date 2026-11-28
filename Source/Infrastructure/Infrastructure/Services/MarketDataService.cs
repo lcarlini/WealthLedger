@@ -1,6 +1,8 @@
+using System.Net.Http;
 using System.Text.Json;
 using WealthLedger.Application.Services;
 using WealthLedger.Contracts.Api.Responses;
+using WealthLedger.Infrastructure.Backup;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -14,174 +16,234 @@ public class MarketDataService : IMarketDataService
     private static readonly TimeSpan FxCacheTtl = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan IndicesCacheTtl = TimeSpan.FromHours(24);
 
+    /// <summary>After a failed fetch, wait this long before calling the provider again (unless forced).</summary>
+    internal static readonly TimeSpan FailureBackoff = TimeSpan.FromMinutes(5);
+
     private static MarketDataCache _cache = new();
 
     private readonly IConfiguration? _configuration;
+    private readonly IAppSettingsService? _settings;
+    private readonly DatabaseLocation? _location;
+    private readonly TimeProvider _time;
 
     public MarketDataService(
         IHttpClientFactory httpClientFactory,
         ILogger<MarketDataService> logger,
         IConfiguration? configuration = null,
-        IAppSettingsService? settings = null)
+        IAppSettingsService? settings = null,
+        DatabaseLocation? location = null,
+        TimeProvider? time = null)
     {
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _configuration = configuration;
         _settings = settings;
+        _location = location;
+        _time = time ?? TimeProvider.System;
     }
 
-    private readonly IAppSettingsService? _settings;
+    /// <summary>Tests only: forget everything cached in this process.</summary>
+    internal static void ResetCacheForTests()
+    {
+        _cache = new MarketDataCache();
+        _persistLoaded = 0;
+    }
 
-    public async Task<MarketDataResponse> GetMarketDataAsync()
+    public async Task<MarketDataResponse> GetMarketDataAsync(bool forceRefresh = false)
     {
         var client = _httpClientFactory.CreateClient();
         // Offline or slow providers must not hold a dashboard request for the 100 s default.
         client.Timeout = TimeSpan.FromSeconds(10);
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "WealthLedger/1.0");
 
-        var now = DateTime.UtcNow;
-        var fxFromCache = false;
-        var indicesFromCache = false;
+        var now = _time.GetUtcNow().UtcDateTime;
+        LoadPersistedFxOnce();
 
-        decimal usd = _cache.LastUsdBrl ?? 0;
-        decimal eur = _cache.LastEurBrl ?? 0;
-        DateTime? fxUpdated = _cache.LastUpdatedFx;
-
-        if (_cache.NeedFxRefresh(now))
+        if (_cache.NeedFxRefresh(now, forceRefresh))
         {
             try
             {
-                var (u, e, dt) = await FetchFxAsync(client);
-                if (u > 0) { _cache.SetFx(u, e, dt); usd = u; eur = e; fxUpdated = dt; }
-                else { fxFromCache = _cache.LastUsdBrl.HasValue; usd = _cache.LastUsdBrl ?? 0; eur = _cache.LastEurBrl ?? 0; fxUpdated = _cache.LastUpdatedFx; }
+                var (u, e, quoteDate) = await FetchFxAsync(client, now);
+                if (u > 0 && e > 0)
+                {
+                    _cache.SetFx(u, e, quoteDate, now);
+                    PersistFx(u, e, quoteDate, now);
+                }
+                else
+                {
+                    _cache.MarkFxFailure(now);
+                }
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "FX fetch failed, using cache");
-                fxFromCache = true;
-                usd = _cache.LastUsdBrl ?? 0;
-                eur = _cache.LastEurBrl ?? 0;
-                fxUpdated = _cache.LastUpdatedFx;
+                _cache.MarkFxFailure(now);
             }
         }
-        else
-        {
-            fxFromCache = true;
-            usd = _cache.LastUsdBrl ?? 0;
-            eur = _cache.LastEurBrl ?? 0;
-            fxUpdated = _cache.LastUpdatedFx;
-        }
 
-        decimal? selic = _cache.LastSelic;
-        decimal? ipca = _cache.LastIpca;
-        decimal? poupanca = _cache.LastPoupanca;
-        DateTime? indicesUpdated = _cache.LastUpdatedIndices;
-
-        if (_cache.NeedIndicesRefresh(now))
+        if (_cache.NeedIndicesRefresh(now, forceRefresh))
         {
             try
             {
                 var (s, i, p, dt) = await FetchIndicesAsync(client);
-                if (s.HasValue) { _cache.SetIndices(s, i, p, dt); selic = s; ipca = i; poupanca = p; indicesUpdated = dt; }
-                else { indicesFromCache = _cache.LastSelic.HasValue; selic = _cache.LastSelic; ipca = _cache.LastIpca; poupanca = _cache.LastPoupanca; indicesUpdated = _cache.LastUpdatedIndices; }
+                if (s.HasValue)
+                {
+                    _cache.SetIndices(s, i, p, dt ?? now);
+                }
+                else
+                {
+                    _cache.MarkIndicesFailure(now);
+                }
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Indices fetch failed, using cache");
-                indicesFromCache = true;
-                selic = _cache.LastSelic;
-                ipca = _cache.LastIpca;
-                poupanca = _cache.LastPoupanca;
-                indicesUpdated = _cache.LastUpdatedIndices;
+                _cache.MarkIndicesFailure(now);
             }
-        }
-        else
-        {
-            indicesFromCache = true;
         }
 
         // ── Bitcoin + Fed ──
-        decimal? btcUsd = _cache.LastBtcUsd;
-        decimal? fedRate = _cache.LastFedFundsRate;
-        if (_cache.NeedCryptoRefresh(now))
+        if (_cache.NeedCryptoRefresh(now, forceRefresh))
         {
             try
             {
                 var (b, f) = await FetchCryptoAndFedAsync(client);
-                _cache.SetCrypto(b, f);
-                btcUsd = b ?? _cache.LastBtcUsd;
-                fedRate = f ?? _cache.LastFedFundsRate;
+                _cache.SetCrypto(b, f, now);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "BTC/Fed fetch failed, using cache");
+                _cache.SetCrypto(null, null, now);
             }
         }
 
+        var snap = _cache.Snapshot();
+        // "From cache" means stale: older than the normal refresh window (the provider failed, or the rate came
+        // from the saved file). A value fetched a few minutes ago is just fresh.
+        var fxFromCache = snap.FxFetchedAt is null || now - snap.FxFetchedAt.Value > FxCacheTtl;
+        var indicesFromCache = snap.IndicesUpdated is null || now - snap.IndicesUpdated.Value > IndicesCacheTtl;
         return new MarketDataResponse
         {
-            UsdBrl = usd,
-            EurBrl = eur,
-            SelicPercentPerYear = selic,
-            IpcaPercentPerYear = ipca,
-            PoupancaPercentPerYear = poupanca,
-            BtcUsd = btcUsd,
-            FedFundsRate = fedRate,
-            LastUpdatedFx = fxUpdated,
-            LastUpdatedIndices = indicesUpdated,
+            UsdBrl = snap.UsdBrl ?? 0,
+            EurBrl = snap.EurBrl ?? 0,
+            SelicPercentPerYear = snap.Selic,
+            IpcaPercentPerYear = snap.Ipca,
+            PoupancaPercentPerYear = snap.Poupanca,
+            BtcUsd = snap.BtcUsd,
+            FedFundsRate = snap.FedFundsRate,
+            LastUpdatedFx = snap.FxQuoteDate,
+            FxFetchedAt = snap.FxFetchedAt,
+            LastUpdatedIndices = snap.IndicesUpdated,
             FxFromCache = fxFromCache,
-            IndicesFromCache = indicesFromCache
+            IndicesFromCache = indicesFromCache,
+            FxUnavailable = !(snap.UsdBrl > 0) || !(snap.EurBrl > 0)
         };
     }
 
-    private async Task<(decimal usd, decimal eur, DateTime updated)> FetchFxAsync(HttpClient client)
+    // ── Last good FX on disk ─────────────────────────────────────────────
+
+    private static int _persistLoaded;
+
+    private sealed record PersistedFx(decimal UsdBrl, decimal EurBrl, DateTime QuoteDate, DateTime FetchedAt);
+
+    private void LoadPersistedFxOnce()
     {
-        var date = DateTime.UtcNow;
+        if (_location is null || Interlocked.Exchange(ref _persistLoaded, 1) == 1)
+            return;
+        try
+        {
+            if (!File.Exists(_location.MarketCachePath)) return;
+            var saved = JsonSerializer.Deserialize<PersistedFx>(File.ReadAllText(_location.MarketCachePath));
+            if (saved is { UsdBrl: > 0, EurBrl: > 0 })
+                _cache.SeedFx(saved.UsdBrl, saved.EurBrl, saved.QuoteDate);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the saved exchange rates");
+        }
+    }
+
+    private void PersistFx(decimal usd, decimal eur, DateTime quoteDate, DateTime fetchedAt)
+    {
+        if (_location is null) return;
+        try
+        {
+            var tmp = _location.MarketCachePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(new PersistedFx(usd, eur, quoteDate, fetchedAt)));
+            File.Move(tmp, _location.MarketCachePath, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not save the exchange rates");
+        }
+    }
+
+    /// <summary>
+    /// PTAX for today, walking back over weekends and holidays. A network failure stops the walk at once:
+    /// an older date will not answer either, and 7 days × 2 calls × 10 s would block the dashboard for minutes.
+    /// </summary>
+    private async Task<(decimal usd, decimal eur, DateTime quoteDate)> FetchFxAsync(HttpClient client, DateTime nowUtc)
+    {
+        var date = LocalClock.Today(_time);
         for (int i = 0; i < 7; i++)
         {
             var dateStr = date.ToString("MM-dd-yyyy");
             var usdUrl = $"https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoDolarDia(dataCotacao=@dataCotacao)?@dataCotacao='{dateStr}'&$format=json";
             var eurUrl = $"https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoMoedaDia(moeda=@moeda,dataCotacao=@dataCotacao)?@moeda='EUR'&@dataCotacao='{dateStr}'&$format=json";
 
-            try
+            var usd = ParseUsd(await client.GetStringAsync(usdUrl));
+            if (usd > 0)
             {
-                var usdRes = await client.GetStringAsync(usdUrl);
-                var usdDoc = JsonDocument.Parse(usdRes);
-                decimal usd = 0;
-                if (usdDoc.RootElement.TryGetProperty("value", out var val) && val.GetArrayLength() > 0)
-                {
-                    var first = val[0];
-                    if (first.TryGetProperty("cotacaoVenda", out var cv))
-                        usd = cv.GetDecimal();
-                }
-
-                var eurRes = await client.GetStringAsync(eurUrl);
-                var eurDoc = JsonDocument.Parse(eurRes);
-                decimal eur = 0;
-                if (eurDoc.RootElement.TryGetProperty("value", out var ev))
-                {
-                    foreach (var item in ev.EnumerateArray())
-                    {
-                        if (item.TryGetProperty("tipoBoletim", out var tb) && tb.GetString() == "Fechamento PTAX")
-                        {
-                            if (item.TryGetProperty("cotacaoVenda", out var ecv))
-                                eur = ecv.GetDecimal();
-                            break;
-                        }
-                        if (item.TryGetProperty("cotacaoVenda", out var ecv2))
-                            eur = ecv2.GetDecimal();
-                    }
-                }
-
-                if (usd > 0 && eur > 0)
+                var eur = ParseEur(await client.GetStringAsync(eurUrl));
+                if (eur > 0)
                     return (usd, eur, date);
             }
-            catch { /* try previous day */ }
 
             date = date.AddDays(-1);
         }
 
-        return (0, 0, DateTime.UtcNow);
+        return (0, 0, nowUtc);
+    }
+
+    internal static decimal ParseUsd(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("value", out var val) && val.GetArrayLength() > 0 &&
+                val[0].TryGetProperty("cotacaoVenda", out var cv))
+                return cv.GetDecimal();
+        }
+        catch (JsonException)
+        {
+        }
+
+        return 0;
+    }
+
+    internal static decimal ParseEur(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            decimal eur = 0;
+            if (doc.RootElement.TryGetProperty("value", out var ev))
+            {
+                foreach (var item in ev.EnumerateArray())
+                {
+                    if (!item.TryGetProperty("cotacaoVenda", out var rate)) continue;
+                    eur = rate.GetDecimal();
+                    if (item.TryGetProperty("tipoBoletim", out var tb) && tb.GetString() == "Fechamento PTAX")
+                        break;
+                }
+            }
+
+            return eur;
+        }
+        catch (JsonException)
+        {
+            return 0;
+        }
     }
 
     /// <summary>
@@ -329,77 +391,116 @@ public class MarketDataService : IMarketDataService
         return (btcUsd, fedRate);
     }
 
-    private class MarketDataCache
+    internal sealed record CacheSnapshot(
+        decimal? UsdBrl, decimal? EurBrl, DateTime? FxQuoteDate, DateTime? FxFetchedAt,
+        decimal? Selic, decimal? Ipca, decimal? Poupanca, DateTime? IndicesUpdated,
+        decimal? BtcUsd, decimal? FedFundsRate);
+
+    /// <summary>
+    /// Freshness is measured from when we fetched, not from the quote date: on weekends PTAX is days old,
+    /// and measuring from the quote date made every request call the Central Bank again.
+    /// </summary>
+    private sealed class MarketDataCache
     {
-        private decimal? _lastUsdBrl;
-        private decimal? _lastEurBrl;
-        private DateTime? _lastUpdatedFx;
-        private decimal? _lastSelic;
-        private decimal? _lastIpca;
-        private decimal? _lastPoupanca;
-        private DateTime? _lastUpdatedIndices;
-        private decimal? _lastBtcUsd;
-        private decimal? _lastFedFundsRate;
-        private DateTime? _lastUpdatedCrypto;
+        private decimal? _usdBrl, _eurBrl;
+        private DateTime? _fxQuoteDate, _fxFetchedAt, _fxFailedAt;
+        private decimal? _selic, _ipca, _poupanca;
+        private DateTime? _indicesUpdated, _indicesFetchedAt, _indicesFailedAt;
+        private decimal? _btcUsd, _fedFundsRate;
+        private DateTime? _cryptoFetchedAt;
         private readonly object _lock = new();
 
-        public decimal? LastUsdBrl => _lastUsdBrl;
-        public decimal? LastEurBrl => _lastEurBrl;
-        public DateTime? LastUpdatedFx => _lastUpdatedFx;
-        public decimal? LastSelic => _lastSelic;
-        public decimal? LastIpca => _lastIpca;
-        public decimal? LastPoupanca => _lastPoupanca;
-        public DateTime? LastUpdatedIndices => _lastUpdatedIndices;
-        public decimal? LastBtcUsd => _lastBtcUsd;
-        public decimal? LastFedFundsRate => _lastFedFundsRate;
+        private static bool InBackoff(DateTime? failedAt, DateTime now) =>
+            failedAt.HasValue && now - failedAt.Value < FailureBackoff;
 
-        public bool NeedFxRefresh(DateTime now)
-        {
-            lock (_lock)
-                return !_lastUpdatedFx.HasValue || (now - _lastUpdatedFx.Value) > FxCacheTtl;
-        }
-
-        public bool NeedIndicesRefresh(DateTime now)
-        {
-            lock (_lock)
-                return !_lastUpdatedIndices.HasValue || (now - _lastUpdatedIndices.Value) > IndicesCacheTtl;
-        }
-
-        public bool NeedCryptoRefresh(DateTime now)
-        {
-            lock (_lock)
-                return !_lastUpdatedCrypto.HasValue || (now - _lastUpdatedCrypto.Value) > FxCacheTtl;
-        }
-
-        public void SetFx(decimal usd, decimal eur, DateTime updated)
+        public bool NeedFxRefresh(DateTime now, bool force)
         {
             lock (_lock)
             {
-                _lastUsdBrl = usd;
-                _lastEurBrl = eur;
-                _lastUpdatedFx = updated;
+                if (force) return true;
+                if (InBackoff(_fxFailedAt, now)) return false;
+                return !_fxFetchedAt.HasValue || now - _fxFetchedAt.Value > FxCacheTtl;
             }
         }
 
-        public void SetIndices(decimal? selic, decimal? ipca, decimal? poupanca, DateTime? updated)
+        public bool NeedIndicesRefresh(DateTime now, bool force)
         {
             lock (_lock)
             {
-                if (selic.HasValue) _lastSelic = selic;
-                if (ipca.HasValue) _lastIpca = ipca;
-                if (poupanca.HasValue) _lastPoupanca = poupanca;
-                if (updated.HasValue) _lastUpdatedIndices = updated;
+                if (force) return true;
+                if (InBackoff(_indicesFailedAt, now)) return false;
+                return !_indicesFetchedAt.HasValue || now - _indicesFetchedAt.Value > IndicesCacheTtl;
             }
         }
 
-        public void SetCrypto(decimal? btcUsd, decimal? fedRate)
+        public bool NeedCryptoRefresh(DateTime now, bool force)
+        {
+            lock (_lock)
+                return force || !_cryptoFetchedAt.HasValue || now - _cryptoFetchedAt.Value > FxCacheTtl;
+        }
+
+        public void SetFx(decimal usd, decimal eur, DateTime quoteDate, DateTime fetchedAt)
         {
             lock (_lock)
             {
-                if (btcUsd.HasValue) _lastBtcUsd = btcUsd;
-                if (fedRate.HasValue) _lastFedFundsRate = fedRate;
-                _lastUpdatedCrypto = DateTime.UtcNow;
+                _usdBrl = usd;
+                _eurBrl = eur;
+                _fxQuoteDate = quoteDate;
+                _fxFetchedAt = fetchedAt;
+                _fxFailedAt = null;
             }
+        }
+
+        /// <summary>Rates loaded from disk: usable, but always refreshed on the next request.</summary>
+        public void SeedFx(decimal usd, decimal eur, DateTime quoteDate)
+        {
+            lock (_lock)
+            {
+                if (_usdBrl.HasValue) return;
+                _usdBrl = usd;
+                _eurBrl = eur;
+                _fxQuoteDate = quoteDate;
+            }
+        }
+
+        public void MarkFxFailure(DateTime now)
+        {
+            lock (_lock) _fxFailedAt = now;
+        }
+
+        public void SetIndices(decimal? selic, decimal? ipca, decimal? poupanca, DateTime fetchedAt)
+        {
+            lock (_lock)
+            {
+                if (selic.HasValue) _selic = selic;
+                if (ipca.HasValue) _ipca = ipca;
+                if (poupanca.HasValue) _poupanca = poupanca;
+                _indicesUpdated = fetchedAt;
+                _indicesFetchedAt = fetchedAt;
+                _indicesFailedAt = null;
+            }
+        }
+
+        public void MarkIndicesFailure(DateTime now)
+        {
+            lock (_lock) _indicesFailedAt = now;
+        }
+
+        public void SetCrypto(decimal? btcUsd, decimal? fedRate, DateTime fetchedAt)
+        {
+            lock (_lock)
+            {
+                if (btcUsd.HasValue) _btcUsd = btcUsd;
+                if (fedRate.HasValue) _fedFundsRate = fedRate;
+                _cryptoFetchedAt = fetchedAt;
+            }
+        }
+
+        public CacheSnapshot Snapshot()
+        {
+            lock (_lock)
+                return new CacheSnapshot(_usdBrl, _eurBrl, _fxQuoteDate, _fxFetchedAt,
+                    _selic, _ipca, _poupanca, _indicesUpdated, _btcUsd, _fedFundsRate);
         }
     }
 }

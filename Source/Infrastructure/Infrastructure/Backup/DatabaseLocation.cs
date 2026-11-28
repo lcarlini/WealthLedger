@@ -26,4 +26,7 @@ public sealed class DatabaseLocation
     public string AppSettingsKeyPath => Path.Combine(DataDirectory, "app-settings.key");
 
     public string PendingRestorePath => Path.Combine(DataDirectory, "restore.pending");
+
+    /// <summary>Last good exchange rates, so foreign holdings are never valued at zero after an offline restart.</summary>
+    public string MarketCachePath => Path.Combine(DataDirectory, "market-cache.json");
 }

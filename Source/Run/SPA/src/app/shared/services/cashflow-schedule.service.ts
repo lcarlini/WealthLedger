@@ -7,6 +7,7 @@ import {
   CashFlowScheduleItemRequest,
   SimulationMatrixResponse,
   ProposedCardInstallmentResponse,
+  MonthlyPlanResponse,
 } from '../../models/cashflow-schedule';
 
 @Injectable({ providedIn: 'root' })
@@ -84,6 +85,29 @@ export class CashFlowScheduleService {
       this.http.post<ApiResponse<{ added: number }>>(`${this.base}/from-card/bulk-consolidated`, {})
     );
     return res.data;
+  }
+
+  async getPlan(year?: number, month?: number): Promise<MonthlyPlanResponse> {
+    let params = new HttpParams();
+    if (year) params = params.set('year', year);
+    if (month) params = params.set('month', month);
+    const res = await firstValueFrom(
+      this.http.get<ApiResponse<MonthlyPlanResponse>>(`${this.base}/plan`, { params })
+    );
+    return res.data;
+  }
+
+  /** New amount from (year, month) on; earlier months keep the old amount. `amount` is positive. */
+  async changeFrom(id: string, body: { year: number; month: number; amount: number; name?: string; category?: string | null }): Promise<CashFlowScheduleItem> {
+    const res = await firstValueFrom(
+      this.http.post<ApiResponse<CashFlowScheduleItem>>(`${this.base}/${id}/change-from`, body)
+    );
+    return res.data;
+  }
+
+  /** Stops the item after (year, month), inclusive. */
+  async endAt(id: string, year: number, month: number): Promise<void> {
+    await firstValueFrom(this.http.post(`${this.base}/${id}/end`, { year, month }));
   }
 
   getExportCsvUrl(fromYear: number, fromMonth: number, monthCount = 36, startingBalance = 0): string {

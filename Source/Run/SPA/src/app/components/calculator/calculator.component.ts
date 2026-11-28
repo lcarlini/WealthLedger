@@ -174,12 +174,16 @@ export class CalculatorComponent implements OnInit {
         ipca: md.ipcaPercentPerYear,
         poupanca: md.poupancaPercentPerYear,
       });
-      if (md.selicPercentPerYear != null) this.comparisonForm.poupancaRate = md.poupancaPercentPerYear ?? 8;
+      // Pre-fill with live indices (CDI = Selic target - 0.10), then recompute the tabs that were shown with defaults.
+      if (md.poupancaPercentPerYear != null) this.comparisonForm.poupancaRate = md.poupancaPercentPerYear;
+      if (md.selicPercentPerYear != null) this.comparisonForm.cdiRate = Math.round((md.selicPercentPerYear - 0.1) * 100) / 100;
       if (md.ipcaPercentPerYear != null) this.yieldForm.inflationPerYear = md.ipcaPercentPerYear;
+      this.calcYield();
+      this.calcComparison();
 
       this.comparisonSettings.update((s) => ({
         ...s,
-        cdiBasePercent: md.selicPercentPerYear ?? s.cdiBasePercent,
+        cdiBasePercent: md.selicPercentPerYear != null ? md.selicPercentPerYear - 0.1 : s.cdiBasePercent,
         poupancaPercent: md.poupancaPercentPerYear ?? s.poupancaPercent,
         inflationPercent: md.ipcaPercentPerYear ?? s.inflationPercent,
       }));
@@ -359,7 +363,8 @@ export class CalculatorComponent implements OnInit {
   // ── Patrimony projection ──
   calcPatrimony(): void {
     const { initialAmount, monthlyContribution, ratePerYear, years } = this.patrimonyForm;
-    const monthlyRate = ratePerYear / 100 / 12;
+    // Effective monthly rate, like the other calculators (12% a.a. is 0.949% a.m., not 1%).
+    const monthlyRate = Math.pow(1 + ratePerYear / 100, 1 / 12) - 1;
     const today = new Date();
     const durationYears = Math.max(1, Math.floor(years));
     const points: { date: Date; label: string; value: number }[] = [];
@@ -433,7 +438,7 @@ export class CalculatorComponent implements OnInit {
       this.loanRows.set([]);
       return;
     }
-    const monthlyRate = ratePerYear / 100 / 12;
+    const monthlyRate = Math.pow(1 + ratePerYear / 100, 1 / 12) - 1;
     const payment = principal * (monthlyRate * Math.pow(1 + monthlyRate, termMonths)) /
       (Math.pow(1 + monthlyRate, termMonths) - 1);
     const totalPaid = payment * termMonths;

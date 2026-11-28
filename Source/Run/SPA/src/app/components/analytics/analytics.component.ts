@@ -16,7 +16,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { BaseChartDirective } from 'ng2-charts';
 import { ChartConfiguration } from 'chart.js';
 
-import { Investment, Currency, hasDeterministicYield, isVariableIncome } from '../../models/investment';
+import { Investment, Currency, hasDeterministicYield, isVariableIncome, InvestmentStatus } from '../../models/investment';
 import { InvestmentService } from '../../shared/services/investment.service';
 import { MarketDataService } from '../../shared/services/market-data.service';
 import { AnalyticsService, SpendingSummaryResponse } from '../../shared/services/analytics.service';
@@ -143,9 +143,12 @@ export class AnalyticsComponent implements OnInit {
         this.investmentService.getAll(),
         this.marketDataService.getMarketData().catch(() => null),
       ]);
-      this.investments.set(inv);
+      // Archived (redeemed) holdings no longer earn anything: leave them out of the projections.
+      this.investments.set(inv.filter(i => (i.status ?? InvestmentStatus.Active) === InvestmentStatus.Active));
       this.ipcaPerYear.set(md?.ipcaPercentPerYear ?? null);
       this.selicPerYear.set(md?.selicPercentPerYear ?? null);
+    } catch {
+      this.investments.set([]);
     } finally {
       this.loading.set(false);
     }

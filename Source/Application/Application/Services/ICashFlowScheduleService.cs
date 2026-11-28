@@ -14,4 +14,8 @@ public interface ICashFlowScheduleService
     Task<CashFlowScheduleItem?> AddFromCardInstallmentAsync(Guid bankTransactionId);
     Task<int> AddAllFromCardInstallmentsAsync();
     Task<int> AddAllFromCardConsolidatedAsync();
+    Task<MonthlyPlanResponse> GetMonthlyPlanAsync(int year, int month);
+    /// <exception cref="ArgumentException">The item already ended before that month.</exception>
+    Task<CashFlowScheduleItem?> ChangeFromAsync(Guid id, int year, int month, decimal amount, string? name, string? category);
+    Task<CashFlowScheduleItem?> EndAtAsync(Guid id, int year, int month);
 }

@@ -106,6 +106,7 @@ public class WealthLedgerDbContext : DbContext
             e.HasKey(x => x.Id);
             e.Property(x => x.Name).IsRequired().HasMaxLength(200);
             e.Property(x => x.AmountPerMonth).HasColumnType("REAL");
+            e.Property(x => x.Category).HasMaxLength(100);
         });
 
         modelBuilder.Entity<IncomeProfile>(e =>

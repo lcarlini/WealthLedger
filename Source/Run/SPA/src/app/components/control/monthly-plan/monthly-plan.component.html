@@ -1,0 +1,158 @@
+<div class="mp">
+  <div class="mp-top">
+    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="mp-month">
+      <mat-label>{{ 'plan.month' | t }}</mat-label>
+      <input matInput type="month" [ngModel]="month()" (ngModelChange)="setMonth($event)">
+    </mat-form-field>
+    <p class="mp-help"><mat-icon>info</mat-icon>{{ 'plan.help' | t }}</p>
+  </div>
+
+  @if (loading() && !plan()) {
+    <mat-spinner diameter="36" />
+  } @else if (plan(); as p) {
+    <div class="mp-summary">
+      <div class="tile">
+        <span class="label">{{ 'plan.income' | t }}</span>
+        <span class="value pos">{{ p.incomeNet + p.extraIncome + p.otherIncome | money }}</span>
+        @if (p.usdBrlUsed && p.hasIncomeProfile) { <span class="sub">{{ usdText(p.usdBrlUsed) }}</span> }
+      </div>
+      <div class="tile">
+        <span class="label">{{ 'plan.expenses' | t }}</span>
+        <span class="value neg">{{ p.totalExpenses | money }}</span>
+      </div>
+      @if (p.cardInstallments) {
+        <div class="tile">
+          <span class="label">{{ 'plan.card' | t }}</span>
+          <span class="value neg">{{ p.cardInstallments | money }}</span>
+        </div>
+      }
+      <div class="tile strong">
+        <span class="label">{{ 'plan.surplus' | t }}</span>
+        <span class="value" [class.pos]="p.surplus >= 0" [class.neg]="p.surplus < 0">{{ p.surplus | money }}</span>
+      </div>
+    </div>
+
+    @if (!p.hasIncomeProfile) { <p class="mp-note">{{ 'plan.noIncome' | t }}</p> }
+    @if (p.endingSoonCount) {
+      <p class="mp-warn"><mat-icon>schedule</mat-icon>{{ endingSoonText(p.endingSoonCount) }}</p>
+    }
+
+    <div class="mp-body">
+      <div class="mp-list">
+        @for (g of groups(); track g.category) {
+          <section class="cat">
+            <header>
+              <span class="dot" [style.background]="g.color"></span>
+              <h3>{{ g.category }}</h3>
+              <span class="cat-total">{{ g.total | money }}</span>
+              <span class="cat-share">{{ g.sharePercent | num:1 }}%</span>
+            </header>
+            @for (item of g.items; track item.id) {
+              @if (editId() === item.id) {
+                <div class="row editing">
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                    <mat-label>{{ 'plan.name' | t }}</mat-label>
+                    <input matInput [(ngModel)]="editModel.name" maxlength="200">
+                  </mat-form-field>
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                    <mat-label>{{ 'plan.category' | t }}</mat-label>
+                    <input matInput [(ngModel)]="editModel.category" list="mp-cats" maxlength="100">
+                  </mat-form-field>
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                    <mat-label>{{ 'plan.amount' | t }}</mat-label>
+                    <input matInput type="number" min="0" step="10" [(ngModel)]="editModel.amount">
+                  </mat-form-field>
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                    <mat-label>{{ 'plan.validFrom' | t }}</mat-label>
+                    <input matInput type="month" [(ngModel)]="editModel.from">
+                  </mat-form-field>
+                  <div class="edit-actions">
+                    <button mat-flat-button type="button" (click)="saveEdit()" [disabled]="saving()">{{ 'plan.save' | t }}</button>
+                    <button mat-button type="button" (click)="cancelEdit()">{{ 'plan.cancel' | t }}</button>
+                    <span class="spacer"></span>
+                    <button mat-stroked-button type="button" (click)="stopFrom()" [disabled]="saving()">
+                      <mat-icon>stop_circle</mat-icon>{{ 'plan.end' | t }}
+                    </button>
+                    <button mat-icon-button type="button" (click)="remove(item)" [disabled]="saving()" [matTooltip]="'plan.delete' | t">
+                      <mat-icon>delete_outline</mat-icon>
+                    </button>
+                  </div>
+                </div>
+              } @else {
+                <div class="row">
+                  <span class="name">{{ item.name }}</span>
+                  <span class="end" [class.soon]="item.monthsLeft != null && item.monthsLeft <= 3">
+                    @if (item.openEnded) { <mat-icon>all_inclusive</mat-icon> }
+                    {{ endLabel(item) }}
+                  </span>
+                  <span class="amt">{{ item.amount | money }}</span>
+                  <span class="actions">
+                    @if (!item.openEnded) {
+                      <button mat-icon-button type="button" (click)="makeOpenEnded(item)" [disabled]="saving()" [matTooltip]="'plan.makeOpen' | t">
+                        <mat-icon>all_inclusive</mat-icon>
+                      </button>
+                    }
+                    <button mat-icon-button type="button" (click)="startEdit(item)" [matTooltip]="'plan.edit' | t">
+                      <mat-icon>edit</mat-icon>
+                    </button>
+                  </span>
+                </div>
+              }
+            }
+          </section>
+        } @empty {
+          <p class="mp-note">{{ 'plan.empty' | t }}</p>
+        }
+
+        <section class="cat add">
+          <header><mat-icon>add_circle</mat-icon><h3>{{ 'plan.addTitle' | t }}</h3></header>
+          <div class="row editing">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>{{ 'plan.name' | t }}</mat-label>
+              <input matInput [(ngModel)]="addForm.name" maxlength="200" placeholder="Escola, Mercado…">
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>{{ 'plan.category' | t }}</mat-label>
+              <input matInput [(ngModel)]="addForm.category" list="mp-cats" maxlength="100">
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>{{ 'plan.amount' | t }}</mat-label>
+              <input matInput type="number" min="0" step="10" [(ngModel)]="addForm.amount">
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>{{ 'plan.from' | t }}</mat-label>
+              <input matInput type="month" [(ngModel)]="addForm.from">
+            </mat-form-field>
+            <div class="edit-actions">
+              <button mat-flat-button type="button" (click)="add()"
+                      [disabled]="saving() || !addForm.name.trim() || !(addForm.amount! > 0)">
+                <mat-icon>add</mat-icon>{{ 'plan.add' | t }}
+              </button>
+            </div>
+          </div>
+        </section>
+        <datalist id="mp-cats">
+          @for (c of knownCategories(); track c) { <option [value]="c"></option> }
+        </datalist>
+      </div>
+
+      <div class="mp-charts">
+        @if (groups().length) {
+          <mat-card class="chart">
+            <mat-card-header><mat-card-title>{{ 'plan.byCategory' | t }}</mat-card-title></mat-card-header>
+            <mat-card-content>
+              <div class="chart-box"><canvas baseChart type="doughnut" [data]="doughnut()" [options]="doughnutOptions"></canvas></div>
+              <div class="grand">{{ 'plan.total' | t }}: <strong>{{ p.totalExpenses | money }}</strong></div>
+            </mat-card-content>
+          </mat-card>
+        }
+        <mat-card class="chart">
+          <mat-card-header><mat-card-title>{{ 'plan.next12' | t }}</mat-card-title></mat-card-header>
+          <mat-card-content>
+            <div class="chart-box tall"><canvas baseChart type="bar" [data]="stacked()" [options]="barOptions"></canvas></div>
+          </mat-card-content>
+        </mat-card>
+      </div>
+    </div>
+  }
+</div>

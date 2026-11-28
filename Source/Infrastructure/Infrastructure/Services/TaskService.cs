@@ -30,7 +30,7 @@ public class TaskService : ITaskService
         await EnsureScheduledTasksAsync();
         var all = await _taskRepository.GetAllAsync();
         var investments = (await _investmentRepository.GetAllAsync()).ToDictionary(i => i.Id);
-        var today = DateTime.UtcNow.Date;
+        var today = LocalClock.Today();
         var windowEnd = today.AddDays(7);
 
         return DeduplicateScheduledTasks(all.Where(t => !t.IsCompleted))
@@ -52,7 +52,7 @@ public class TaskService : ITaskService
     public async Task<IEnumerable<FutureTaskResponse>> GetFutureTasksAsync(int monthsAhead = 36)
     {
         await EnsureScheduledTasksAsync();
-        var now = DateTime.UtcNow;
+        var now = LocalClock.Now();
         var today = now.Date;
         var investments = (await _investmentRepository.GetAllAsync()).Where(i => i.Status == InvestmentStatus.Active).ToList();
         var institutions = (await _institutionRepository.GetAllAsync()).ToList();
@@ -147,7 +147,7 @@ public class TaskService : ITaskService
 
     public async Task EnsureMonthlyTasksAsync()
     {
-        var now = DateTime.UtcNow;
+        var now = LocalClock.Now();
         var investments = (await _investmentRepository.GetAllAsync()).Where(i => i.Status == InvestmentStatus.Active);
         var requiresMovement = investments.Where(i => i.RequiresMonthlyMovement);
 
@@ -180,7 +180,7 @@ public class TaskService : ITaskService
 
     public async Task EnsureMaturityTasksAsync()
     {
-        var today = DateTime.UtcNow.Date;
+        var today = LocalClock.Today();
         var investments = (await _investmentRepository.GetAllAsync()).Where(i => i.Status == InvestmentStatus.Active).ToList();
         var allTasks = (await _taskRepository.GetAllAsync()).ToList();
 
@@ -224,7 +224,7 @@ public class TaskService : ITaskService
         await EnsureScheduledTasksAsync();
         var all = await _taskRepository.GetAllAsync();
         var investments = (await _investmentRepository.GetAllAsync()).ToDictionary(i => i.Id);
-        var today = DateTime.UtcNow.Date;
+        var today = LocalClock.Today();
         var windowEnd = today.AddDays(7);
 
         return DeduplicateScheduledTasks(all.Where(t => !t.IsCompleted)).Count(t =>

@@ -179,3 +179,7 @@ mat-card {
     width: 100%;
   }
 }
+
+.net-rate { font-weight: 700; }
+.net-cdi { display: block; font-size: 0.72rem; color: var(--mat-sys-on-surface-variant); }
+.stale-icon { font-size: 16px; width: 16px; height: 16px; vertical-align: middle; color: var(--wl-accent-amber); }

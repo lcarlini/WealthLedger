@@ -12,6 +12,7 @@ public class CashFlowScheduleItemRequestBody : IEntityRequestBody
     public int StartYear { get; set; }
     public int StartMonth { get; set; }
     public int NumberOfMonths { get; set; }
+    public string? Category { get; set; }
     public CashFlowSource Source { get; set; }
     public Guid? BankTransactionId { get; set; }
     public int DisplayOrder { get; set; }

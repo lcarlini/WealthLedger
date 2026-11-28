@@ -13,7 +13,7 @@ public static class SqliteSchemaMigrator
     /// Schema version stored in PRAGMA user_version. Bump this whenever a step below is added,
     /// so the pre-upgrade backup is taken and the new step runs exactly once per database.
     /// </summary>
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     public static async Task ApplyAsync(WealthLedgerDbContext db, ILogger? logger = null)
     {
@@ -198,6 +198,13 @@ public static class SqliteSchemaMigrator
             await EnsureIndexAsync(db, "IX_Budgets_Category", """
                 CREATE UNIQUE INDEX IF NOT EXISTS "IX_Budgets_Category" ON "Budgets" ("Category");
                 """, logger);
+
+            // Version 4: monthly expense plan. Schedule items get a category; NumberOfMonths = 0 now means open-ended.
+            if (!await ColumnExistsAsync(db, "CashFlowScheduleItems", "Category"))
+            {
+                logger?.LogInformation("Adding missing column CashFlowScheduleItems.Category");
+                await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "CashFlowScheduleItems" ADD COLUMN "Category" TEXT NULL""");
+            }
 
             await db.Database.ExecuteSqlRawAsync($"PRAGMA user_version = {CurrentVersion}");
             await transaction.CommitAsync();

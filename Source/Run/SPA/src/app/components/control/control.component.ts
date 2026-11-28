@@ -15,6 +15,7 @@ import { MatTabsModule } from '@angular/material/tabs';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatExpansionModule } from '@angular/material/expansion';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { firstValueFrom } from 'rxjs';
 
 import { CashFlowScheduleService } from '../../shared/services/cashflow-schedule.service';
@@ -27,10 +28,13 @@ import {
   CashFlowSource,
   SimulationMatrixResponse,
   ProposedCardInstallmentResponse,
+  PLAN_CATEGORIES,
 } from '../../models/cashflow-schedule';
 import { IncomeProfile, ExtraIncome, IncomeMonthPreview } from '../../models/income';
 import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
+import { TranslatePipe } from '../../shared/i18n/translate.pipe';
+import { MonthlyPlanComponent } from './monthly-plan/monthly-plan.component';
 
 @Component({
   selector: 'app-control',
@@ -52,7 +56,10 @@ import { PageHeaderComponent } from '../../shared/components/page-header/page-he
     MatDialogModule,
     MatExpansionModule,
     MatTooltipModule,
+    MatCheckboxModule,
     PageHeaderComponent,
+    TranslatePipe,
+    MonthlyPlanComponent,
   ],
   templateUrl: './control.component.html',
   styleUrl: './control.component.scss',
@@ -91,8 +98,12 @@ export class ControlComponent implements OnInit {
     startYear: new Date().getFullYear(),
     startMonth: new Date().getMonth() + 1,
     numberOfMonths: 1,
+    openEnded: true,
+    category: '',
     displayOrder: 0,
   };
+
+  readonly planCategories = PLAN_CATEGORIES;
 
   itemTypes = [
     { value: CashFlowItemType.Income, label: CashFlowItemTypeLabels[CashFlowItemType.Income] },
@@ -115,8 +126,8 @@ export class ControlComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    this.loadStartingBalance();
-    this.loadSimulation();
+    // The first simulation needs the real starting balance; running both at once started it at R$ 0.
+    void this.loadStartingBalance().then(() => this.loadSimulation());
     this.loadProposed();
     this.loadIncomeProfile();
     this.loadExtraIncome();
@@ -137,6 +148,8 @@ export class ControlComponent implements OnInit {
       this.simulation.set(
         await this.service.getSimulation(this.fromYear(), this.fromMonth(), this.monthCount(), this.startingBalance())
       );
+    } catch {
+      this.snackBar.open('Could not load the simulation.', 'Close', { duration: 4000 });
     } finally {
       this.loading.set(false);
     }
@@ -165,7 +178,8 @@ export class ControlComponent implements OnInit {
         amountPerMonth: amount,
         startYear: this.form.startYear,
         startMonth: this.form.startMonth,
-        numberOfMonths: this.form.numberOfMonths,
+        numberOfMonths: this.form.openEnded ? 0 : Math.max(1, Math.floor(this.form.numberOfMonths || 1)),
+        category: this.form.category.trim() || null,
         source: CashFlowSource.Manual,
         displayOrder: this.form.displayOrder,
       });

@@ -42,11 +42,12 @@ public class BillPaymentAlertService : IBillPaymentAlertService
     public async Task<IEnumerable<BillPaymentOccurrenceResponse>> GetDueThisMonthAsync()
     {
         await EnsureOccurrencesAsync();
-        var now = DateTime.UtcNow;
+        var now = LocalClock.Now();
         var today = now.Date;
-        var alerts = (await _alertRepository.GetAllAsync()).ToDictionary(a => a.Id);
+        // A deactivated alert must stop nagging: its unpaid occurrences no longer count.
+        var alerts = (await _alertRepository.GetAllAsync()).Where(a => a.IsActive).ToDictionary(a => a.Id);
         var occurrences = (await _occurrenceRepository.GetAllAsync())
-            .Where(o => !o.IsPaid)
+            .Where(o => !o.IsPaid && alerts.ContainsKey(o.BillPaymentAlertId))
             .Select(o => ToResponse(o, alerts.GetValueOrDefault(o.BillPaymentAlertId), today))
             .Where(r => r != null && (
                 (r!.DueYear == now.Year && r.DueMonth == now.Month) ||
@@ -64,7 +65,7 @@ public class BillPaymentAlertService : IBillPaymentAlertService
     {
         await EnsureOccurrencesAsync();
         monthsAhead = Math.Clamp(monthsAhead, 1, 120);
-        var now = DateTime.UtcNow;
+        var now = LocalClock.Now();
         var today = now.Date;
         var alerts = (await _alertRepository.GetAllAsync()).Where(a => a.IsActive).ToList();
         var existing = (await _occurrenceRepository.GetAllAsync()).ToList();
@@ -112,7 +113,7 @@ public class BillPaymentAlertService : IBillPaymentAlertService
 
     public async Task<IEnumerable<BillPaymentOccurrenceResponse>> GetPastAsync()
     {
-        var today = DateTime.UtcNow.Date;
+        var today = LocalClock.Today();
         var alerts = (await _alertRepository.GetAllAsync()).ToDictionary(a => a.Id);
         return (await _occurrenceRepository.GetAllAsync())
             .Where(o => o.IsPaid)
@@ -135,7 +136,7 @@ public class BillPaymentAlertService : IBillPaymentAlertService
         await _occurrenceRepository.UpsertAsync(occurrence);
 
         var alert = await _alertRepository.GetAsync(occurrence.BillPaymentAlertId);
-        return ToResponse(occurrence, alert, DateTime.UtcNow.Date);
+        return ToResponse(occurrence, alert, LocalClock.Today());
     }
 
     public async Task<int> GetPendingCountAsync()
@@ -146,7 +147,7 @@ public class BillPaymentAlertService : IBillPaymentAlertService
 
     private async Task EnsureOccurrencesAsync()
     {
-        var now = DateTime.UtcNow;
+        var now = LocalClock.Now();
         var alerts = (await _alertRepository.GetAllAsync()).Where(a => a.IsActive).ToList();
         if (alerts.Count == 0) return;
 

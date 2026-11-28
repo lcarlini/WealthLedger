@@ -1,4 +1,5 @@
-import { Component, inject, signal, OnInit } from '@angular/core';
+import { Component, inject, signal, OnInit, DestroyRef } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 
@@ -42,6 +43,7 @@ import { PageHeaderComponent } from '../../../shared/components/page-header/page
   styleUrl: './investment-form.component.scss',
 })
 export class InvestmentFormComponent implements OnInit {
+  private readonly destroyRef = inject(DestroyRef);
   private readonly fb = inject(FormBuilder);
   private readonly service = inject(InvestmentService);
   private readonly institutionService = inject(FinancialInstitutionService);
@@ -98,16 +100,16 @@ export class InvestmentFormComponent implements OnInit {
       isIncomeTaxExempt: [false],
     });
 
-    this.form.get('accountType')!.valueChanges.subscribe((type: AccountType) => {
+    this.form.get('accountType')!.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((type: AccountType) => {
       this.applyAccountTypeRules(type);
     });
 
-    this.form.get('currency')!.valueChanges.subscribe((c: Currency) => {
+    this.form.get('currency')!.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((c: Currency) => {
       this.isForeignCurrency.set(c === Currency.USD || c === Currency.EUR);
       this.applyRateValidators();
     });
 
-    this.form.get('requiresMonthlyMovement')!.valueChanges.subscribe((val: boolean) => {
+    this.form.get('requiresMonthlyMovement')!.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((val: boolean) => {
       this.showMonthlyMovement.set(val);
       if (!val) this.form.get('monthlyMovementAmount')!.setValue(null);
     });

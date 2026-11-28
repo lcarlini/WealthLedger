@@ -1,6 +1,6 @@
-import { Component, inject, signal, computed, OnInit } from '@angular/core';
+import { Component, inject, signal, computed, OnInit, OnDestroy } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { CurrencyPipe, DatePipe, DecimalPipe, NgClass } from '@angular/common';
+import { DatePipe, NgClass } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
@@ -16,6 +16,13 @@ import { DashboardService } from '../../shared/services/dashboard.service';
 import { MarketDataService } from '../../shared/services/market-data.service';
 import { CashFlowScheduleService } from '../../shared/services/cashflow-schedule.service';
 import { InvestmentService } from '../../shared/services/investment.service';
+import { PortfolioService } from '../../shared/services/portfolio.service';
+import { MonthlyPlanResponse } from '../../models/cashflow-schedule';
+import { PortfolioSnapshot } from '../../models/portfolio';
+import { MoneyPipe, NumPipe, formatNumber } from '../../shared/pipes/money.pipe';
+import { CurrencyCardComponent } from './currency-card/currency-card.component';
+import { GoalCalculatorComponent } from './goal-calculator/goal-calculator.component';
+import { WealthPanelsComponent } from './wealth-panels/wealth-panels.component';
 import { DashboardResponse } from '../../models/dashboard';
 import { MarketDataResponse } from '../../models/market-data';
 import { SimulationMatrixResponse } from '../../models/cashflow-schedule';
@@ -25,6 +32,7 @@ import { LanguageService } from '../../shared/i18n/language.service';
 import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 
 interface InvestmentGainRow {
+  id: string;
   name: string;
   institution?: string;
   amount: number;
@@ -39,9 +47,7 @@ interface InvestmentGainRow {
   standalone: true,
   imports: [
     RouterLink,
-    CurrencyPipe,
     DatePipe,
-    DecimalPipe,
     NgClass,
     FormsModule,
     MatCardModule,
@@ -54,18 +60,63 @@ interface InvestmentGainRow {
     BaseChartDirective,
     TranslatePipe,
     PageHeaderComponent,
+    MoneyPipe,
+    NumPipe,
+    CurrencyCardComponent,
+    GoalCalculatorComponent,
+    WealthPanelsComponent,
   ],
   templateUrl: './dashboard.component.html',
   styleUrl: './dashboard.component.scss',
 })
-export class DashboardComponent implements OnInit {
+export class DashboardComponent implements OnInit, OnDestroy {
   private readonly dashboardService = inject(DashboardService);
   private readonly marketDataService = inject(MarketDataService);
   private readonly cashFlowService = inject(CashFlowScheduleService);
   private readonly investmentService = inject(InvestmentService);
+  private readonly portfolioService = inject(PortfolioService);
   private readonly lang = inject(LanguageService);
 
   loading = signal(true);
+  /** A manual refresh is running; the current data stays on screen. */
+  refreshing = signal(false);
+  loadError = signal<string | null>(null);
+  updatedAt = signal<Date | null>(null);
+  plan = signal<MonthlyPlanResponse | null>(null);
+  snapshots = signal<PortfolioSnapshot[]>([]);
+  /** Only the newest request may write to the page (typing in "projection years" fires several). */
+  private requestSeq = 0;
+  private yearsTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Plan surplus (income - expenses - card) for the calculator's default contribution. */
+  planSurplus = computed(() => {
+    const p = this.plan();
+    return p?.hasIncomeProfile ? p.surplus : null;
+  });
+
+  /** BRL-weighted net (after IR) rate of the fixed-income holdings. */
+  netPortfolioRate = computed(() => {
+    const rates = this.data()?.rates ?? [];
+    let w = 0;
+    let sum = 0;
+    for (const r of rates) {
+      if (r.netAnnualPercent == null || r.amountBrl <= 0) continue;
+      sum += r.netAnnualPercent * r.amountBrl;
+      w += r.amountBrl;
+    }
+    return w > 0 ? sum / w : null;
+  });
+
+  /** Average monthly change of the net worth, once the history covers at least 60 days. */
+  historyPace = computed(() => {
+    const snaps = [...this.snapshots()].sort((a, b) => a.snapshotDate.localeCompare(b.snapshotDate));
+    if (snaps.length < 2) return null;
+    const first = snaps[0];
+    const last = snaps[snaps.length - 1];
+    const days = (new Date(last.snapshotDate).getTime() - new Date(first.snapshotDate).getTime()) / 86_400_000;
+    if (days < 60) return null;
+    return (last.totalAmountBrl - first.totalAmountBrl) / (days / 30.4375);
+  });
   data = signal<DashboardResponse | null>(null);
   marketData = signal<MarketDataResponse | null>(null);
   projectionYears = signal(3);
@@ -199,24 +250,43 @@ export class DashboardComponent implements OnInit {
     },
   };
 
-  private readonly monthNames = [
-    'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
-    'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'
-  ];
-
   ngOnInit(): void {
-    this.loadDashboard();
+    void this.loadDashboard();
   }
 
-  async loadDashboard(): Promise<void> {
-    this.loading.set(true);
+  ngOnDestroy(): void {
+    clearTimeout(this.yearsTimer);
+  }
+
+  /** Refresh button: re-fetch everything, including exchange rates and indices, keeping the page visible. */
+  async refresh(): Promise<void> {
+    if (this.refreshing()) return;
+    this.refreshing.set(true);
     try {
-      const [result, rates, investments] = await Promise.all([
-        this.dashboardService.getDashboard(this.projectionYears()),
+      await this.loadDashboard(true);
+    } finally {
+      this.refreshing.set(false);
+    }
+  }
+
+  async loadDashboard(forceMarket = false): Promise<void> {
+    const seq = ++this.requestSeq;
+    if (!this.data()) this.loading.set(true);
+    this.loadError.set(null);
+    try {
+      // The dashboard call refreshes the server's market cache first when forced, so market data is fetched after it.
+      const result = await this.dashboardService.getDashboard(this.projectionYears(), forceMarket);
+      const [rates, investments, plan, snapshots] = await Promise.all([
         this.marketDataService.getMarketData().catch(() => null),
         this.investmentService.getAll().catch(() => [] as Investment[]),
+        this.cashFlowService.getPlan().catch(() => null),
+        this.portfolioService.getSnapshots().catch(() => [] as PortfolioSnapshot[]),
       ]);
+      if (seq !== this.requestSeq) return; // a newer request is on its way
       this.data.set(result);
+      this.plan.set(plan);
+      this.snapshots.set(snapshots);
+      this.updatedAt.set(new Date());
       this.marketData.set(rates ?? null);
       this.latestInvestments = investments;
       this.latestRates = rates ?? null;
@@ -238,27 +308,36 @@ export class DashboardComponent implements OnInit {
       this.buildInvestmentGainTable(investments, rates ?? undefined);
 
       // Load simulation for charts
-      this.loadSimulationCharts(result.totalAmount);
+      await this.loadSimulationCharts(result.totalAmount, seq);
+    } catch (err) {
+      if (seq !== this.requestSeq) return;
+      const e = err as { error?: { errors?: { message?: string }[] }; message?: string };
+      this.loadError.set(e?.error?.errors?.[0]?.message || this.lang.t('dash.loadError'));
     } finally {
-      this.loading.set(false);
+      if (seq === this.requestSeq) this.loading.set(false);
     }
   }
 
   setProjectionYears(value: number): void {
-    const years = Math.max(1, Math.floor(Number(value) || 1));
+    const years = Math.min(100, Math.max(1, Math.floor(Number(value) || 1)));
     this.projectionYears.set(years);
     this.buildInvestmentGainTable(this.latestInvestments, this.latestRates);
-    const totalAmount = this.data()?.totalAmount ?? 0;
-    void this.loadProjectionData(totalAmount);
+    // Wait for the user to stop typing before asking the server again.
+    clearTimeout(this.yearsTimer);
+    this.yearsTimer = setTimeout(() => void this.loadProjectionData(), 400);
   }
 
-  private async loadProjectionData(startingBalance: number): Promise<void> {
-    const [dashboard] = await Promise.all([
-      this.dashboardService.getDashboard(this.projectionYears()),
-      this.loadSimulationCharts(startingBalance),
-    ]);
-    this.data.set(dashboard);
-    this.buildFancyChartsFromGains();
+  private async loadProjectionData(): Promise<void> {
+    const seq = ++this.requestSeq;
+    try {
+      const dashboard = await this.dashboardService.getDashboard(this.projectionYears());
+      if (seq !== this.requestSeq) return;
+      this.data.set(dashboard);
+      await this.loadSimulationCharts(dashboard.totalAmount, seq);
+      this.buildFancyChartsFromGains();
+    } catch {
+      /* keep the current numbers; the refresh button reports errors */
+    }
   }
 
   private buildInvestmentGainTable(investments: Investment[], marketData?: MarketDataResponse | null): void {
@@ -267,11 +346,13 @@ export class DashboardComponent implements OnInit {
     const labels: string[] = [];
     for (let i = 0; i < months; i++) {
       const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
-      labels.push(`${this.monthNames[d.getMonth()]} ${d.getFullYear()}`);
+      labels.push(this.lang.monthLabel(d.getFullYear(), d.getMonth() + 1));
     }
     this.gainMonthLabels.set(labels);
 
-    const selicPercentPerYear = marketData?.selicPercentPerYear ?? 10;
+    // BRL holdings earn a share of the CDI (Selic target - 0.10).
+    const cdiPercentPerYear = this.data()?.cdiPercent
+      ?? (marketData?.selicPercentPerYear != null ? marketData.selicPercentPerYear - 0.1 : 10);
     const usdBrl = marketData?.usdBrl ?? 0;
     const eurBrl = marketData?.eurBrl ?? 0;
 
@@ -283,7 +364,7 @@ export class DashboardComponent implements OnInit {
       const annualRatePercent = !hasDeterministicYield(inv.accountType)
         ? 0
         : isBRL
-          ? (selicPercentPerYear * (inv.cdiPercentage / 100))
+          ? (cdiPercentPerYear * (inv.cdiPercentage / 100))
           : (inv.annualRatePercent ?? 0);
       const monthlyRate = annualRatePercent === 0 ? 0 : Math.pow(1 + annualRatePercent / 100, 1 / 12) - 1;
       const monthlyGains: number[] = [];
@@ -298,6 +379,7 @@ export class DashboardComponent implements OnInit {
         balance += gainLocal;
       }
       rows.push({
+        id: inv.id,
         name: inv.name,
         institution: inv.institutionName,
         amount: inv.amount,
@@ -321,8 +403,12 @@ export class DashboardComponent implements OnInit {
   }
 
   formatNum(value: number | null | undefined): string {
-    if (value == null) return '—';
-    return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return formatNumber(value, this.lang.lang());
+  }
+
+  /** "next 3 years" / "próximos 3 anos" */
+  yearsLabel(n: number): string {
+    return this.lang.tf('dash.nextYears', { n });
   }
 
   portfolioVerdictText(d: DashboardResponse): string {
@@ -338,12 +424,13 @@ export class DashboardComponent implements OnInit {
     this.investmentGainRows().reduce((acc, row) => acc + row.totalGain, 0)
   );
 
-  async loadSimulationCharts(startingBalance: number): Promise<void> {
+  async loadSimulationCharts(startingBalance: number, seq = this.requestSeq): Promise<void> {
     try {
       const now = new Date();
       const sim = await this.cashFlowService.getSimulation(
         now.getFullYear(), now.getMonth() + 1, this.projectionYears() * 12, startingBalance
       );
+      if (seq !== this.requestSeq) return;
       this.buildCharts(sim);
     } catch {
       // silently fail for charts
@@ -391,7 +478,7 @@ export class DashboardComponent implements OnInit {
         }],
       });
 
-      const selic = rates?.selicPercentPerYear ?? dash?.selicPercent ?? 10;
+      const selic = dash?.cdiPercent ?? rates?.selicPercentPerYear ?? 10;
       const ipca = rates?.ipcaPercentPerYear ?? dash?.ipcaPercent ?? 4.5;
       const portfolioAa = dash?.estimatedAnnualReturnPercent ?? selic;
       const racePortfolio: number[] = [];
@@ -458,10 +545,11 @@ export class DashboardComponent implements OnInit {
       this.topEarnersChartData.set({ labels: [], datasets: [] });
     }
 
+    // Amounts converted to BRL by the server: adding US$ and EUR amounts to reais directly was wrong.
     const byInst = new Map<string, number>();
-    for (const inv of this.latestInvestments.filter(i => (i.status ?? InvestmentStatus.Active) === InvestmentStatus.Active)) {
-      const key = inv.institutionName?.trim() || '—';
-      byInst.set(key, (byInst.get(key) ?? 0) + inv.amount);
+    for (const r of dash?.rates ?? []) {
+      const key = r.institution?.trim() || '—';
+      byInst.set(key, (byInst.get(key) ?? 0) + r.amountBrl);
     }
     const instEntries = [...byInst.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
     if (instEntries.length) {
@@ -529,7 +617,7 @@ export class DashboardComponent implements OnInit {
     for (const row of sim.rows) {
       for (let i = 0; i < sim.monthColumns.length; i++) {
         const val = row.amountsByMonth[i] ?? 0;
-        if (row.itemType === 'IncomeGross' || row.itemType === 'ExtraIncome') {
+        if (row.itemType === 'IncomeGross' || row.itemType === 'ExtraIncome' || (row.itemType === 'Income' && val > 0)) {
           incomePerMonth[i] += val;
         } else if (row.itemType === 'IncomeTax') {
           expensePerMonth[i] += Math.abs(val);
@@ -550,11 +638,11 @@ export class DashboardComponent implements OnInit {
       }],
     });
 
-    let cumDebt = 0;
-    const realPatrimony = sim.accumulatedPerMonth.map((acc, i) => {
-      cumDebt += debtPerMonth[i];
-      return Math.round((acc - cumDebt) * 100) / 100;
-    });
+    // The accumulated balance already includes every outflow; subtracting debts again counted them twice.
+    // "Real" now means in today's money: deflated by IPCA.
+    const ipca = this.data()?.ipcaPercent ?? 4.5;
+    const realPatrimony = sim.accumulatedPerMonth.map((acc, i) =>
+      Math.round((acc / Math.pow(1 + ipca / 100, (i + 1) / 12)) * 100) / 100);
     this.realPatrimonyChartData.set({
       labels,
       datasets: [

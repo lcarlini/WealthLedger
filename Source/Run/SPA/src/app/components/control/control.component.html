@@ -1,14 +1,18 @@
 <div class="page-container">
   <app-page-header
-    tag="Control"
-    title="Control / simulation"
-    lead="Cash flow schedule by month. Add debts, expenses, income; include future card installments from OFX."
+    [tag]="'ctl.tag' | t"
+    [title]="'ctl.title' | t"
+    [lead]="'ctl.lead' | t"
     icon="table_chart"
     iconColor="var(--wl-nav-icon-control)"
   />
 
   <mat-tab-group>
-    <mat-tab label="Simulation">
+    <mat-tab [label]="'ctl.tabPlan' | t">
+      <app-monthly-plan (changed)="loadSimulation()" />
+    </mat-tab>
+
+    <mat-tab [label]="'ctl.tabSim' | t">
       <mat-card>
         <mat-card-content>
           <div class="period-bar">
@@ -46,7 +50,7 @@
                 <tbody>
                   @for (row of sim.rows; track row.id + row.name) {
                     <tr [class.income-row]="isIncomeRow(row.itemType)">
-                      <td class="col-name">{{ row.name }}</td>
+                      <td class="col-name">{{ row.name }}@if (row.openEnded) { <mat-icon class="open-ended" [matTooltip]="'plan.openEnded' | t">all_inclusive</mat-icon> }</td>
                       @for (amt of row.amountsByMonth; track $index) {
                         <td class="col-month" [class.negative]="amt != null && amt < 0" [class.positive]="amt != null && amt > 0 && isIncomeRow(row.itemType)">
                           {{ formatAmount(amt) }}
@@ -83,7 +87,7 @@
       </mat-card>
     </mat-tab>
 
-    <mat-tab label="Add item">
+    <mat-tab [label]="'ctl.tabAdd' | t">
       <mat-card>
         <mat-card-header>
           <mat-card-title>Add debt / expense / income</mat-card-title>
@@ -123,9 +127,19 @@
               </mat-select>
             </mat-form-field>
             <mat-form-field appearance="outline">
-              <mat-label>Number of months</mat-label>
-              <input matInput type="number" [(ngModel)]="form.numberOfMonths" min="1">
+              <mat-label>{{ 'add.category' | t }}</mat-label>
+              <input matInput [(ngModel)]="form.category" list="ctl-cats" maxlength="100">
+              <datalist id="ctl-cats">
+                @for (c of planCategories; track c) { <option [value]="c"></option> }
+              </datalist>
             </mat-form-field>
+            <mat-checkbox [(ngModel)]="form.openEnded">{{ 'add.openEnded' | t }}</mat-checkbox>
+            @if (!form.openEnded) {
+              <mat-form-field appearance="outline">
+                <mat-label>{{ 'add.months' | t }}</mat-label>
+                <input matInput type="number" [(ngModel)]="form.numberOfMonths" min="1">
+              </mat-form-field>
+            }
           </div>
           <button mat-raised-button color="primary" (click)="addItem()">
             <mat-icon>add</mat-icon>
@@ -135,7 +149,7 @@
       </mat-card>
     </mat-tab>
 
-    <mat-tab label="Income">
+    <mat-tab [label]="'ctl.tabIncome' | t">
       <mat-card>
         <mat-card-header>
           <mat-card-title>Income Configuration</mat-card-title>
@@ -264,7 +278,7 @@
       </mat-card>
     </mat-tab>
 
-    <mat-tab label="From card (OFX)">
+    <mat-tab [label]="'ctl.tabCard' | t">
       <mat-card>
         <mat-card-header>
           <mat-card-title>Future installments from imported card</mat-card-title>

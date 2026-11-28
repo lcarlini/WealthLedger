@@ -20,6 +20,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="WealthLedger.Infrastructure.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\Application\Application\WealthLedger.Application.csproj" />
     <ProjectReference Include="..\..\_Core\Contracts\WealthLedger.Contracts.csproj" />
   </ItemGroup>

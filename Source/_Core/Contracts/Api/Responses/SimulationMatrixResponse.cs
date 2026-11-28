@@ -21,5 +21,7 @@ public class SimulationRow
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public string ItemType { get; set; } = string.Empty;
+    public string? Category { get; set; }
+    public bool OpenEnded { get; set; }
     public List<decimal?> AmountsByMonth { get; set; } = [];
 }

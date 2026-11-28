@@ -25,7 +25,7 @@ public class BudgetController(IBudgetService budgets) : ControllerBase
     [HttpGet("status")]
     public async Task<Response<BudgetStatus>> GetStatusAsync([FromQuery] int? year, [FromQuery] int? month)
     {
-        var now = DateTime.Now;
+        var now = WealthLedger.Infrastructure.Services.LocalClock.Now();
         try
         {
             return new Response<BudgetStatus>(await budgets.GetStatusAsync(year ?? now.Year, month ?? now.Month));

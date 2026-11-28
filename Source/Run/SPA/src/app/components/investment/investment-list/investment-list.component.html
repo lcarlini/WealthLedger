@@ -104,7 +104,12 @@
 
         <ng-container matColumnDef="amount">
           <th mat-header-cell *matHeaderCellDef>{{ 'inv.current' | t }}</th>
-          <td mat-cell *matCellDef="let row">{{ row.amount | currency:getCurrencyCode(row.currency):'symbol':'1.2-2' }}</td>
+          <td mat-cell *matCellDef="let row">
+            {{ row.amount | currency:getCurrencyCode(row.currency):'symbol':'1.2-2' }}
+            @if ((netRates().get(row.id)?.daysSinceUpdate ?? 0) > staleDays) {
+              <mat-icon class="stale-icon" [matTooltip]="staleText(netRates().get(row.id)!.daysSinceUpdate)">update</mat-icon>
+            }
+          </td>
         </ng-container>
 
         <ng-container matColumnDef="principal">
@@ -117,6 +122,21 @@
         <ng-container matColumnDef="rate">
           <th mat-header-cell *matHeaderCellDef>{{ 'inv.rate' | t }}</th>
           <td mat-cell *matCellDef="let row">{{ getRateLabel(row) }}</td>
+        </ng-container>
+
+        <ng-container matColumnDef="netRate">
+          <th mat-header-cell *matHeaderCellDef [matTooltip]="'rates.sub' | t">{{ 'rates.net' | t }}</th>
+          <td mat-cell *matCellDef="let row">
+            @if (netRates().get(row.id); as r) {
+              @if (r.netAnnualPercent != null) {
+                <span class="net-rate">{{ r.netAnnualPercent | num }}%</span>
+                @if (r.netVsCdiPercent != null) {
+                  <span class="net-cdi" [matTooltip]="'rates.vsCdiHint' | t">{{ r.netVsCdiPercent | num:0 }}% CDI</span>
+                }
+                @if (r.isIncomeTaxExempt) { <span class="net-cdi">· {{ 'rates.exempt' | t }}</span> }
+              } @else { — }
+            } @else { — }
+          </td>
         </ng-container>
 
         <ng-container matColumnDef="ticker">

@@ -17,8 +17,8 @@ public class MarketDataController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<Response<Contracts.Api.Responses.MarketDataResponse>> GetAsync()
+    public async Task<Response<Contracts.Api.Responses.MarketDataResponse>> GetAsync([FromQuery] bool force = false)
     {
-        return await _marketDataService.GetMarketDataAsync();
+        return await _marketDataService.GetMarketDataAsync(force);
     }
 }

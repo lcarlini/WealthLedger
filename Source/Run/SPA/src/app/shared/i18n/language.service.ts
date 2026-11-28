@@ -29,6 +29,18 @@ export class LanguageService {
     return table[key] ?? en[key] ?? fallback ?? key;
   }
 
+  /** `t` with `{name}` placeholders filled in: `tf('plan.endsIn', { date: 'Fev 2027' })`. */
+  tf(key: TranslationKey | string, params: Record<string, string | number>): string {
+    return this.t(key).replace(/\{(\w+)\}/g, (match, name: string) =>
+      params[name] !== undefined ? String(params[name]) : match);
+  }
+
+  /** Short month label in the current language: "nov. 2026" / "Nov 2026". */
+  monthLabel(year: number, month: number): string {
+    const locale = this.langSignal() === 'pt' ? 'pt-BR' : 'en-US';
+    return new Date(year, month - 1, 1).toLocaleDateString(locale, { month: 'short', year: 'numeric' });
+  }
+
   private readStored(): AppLanguage {
     if (typeof localStorage !== 'undefined') {
       try {

@@ -29,11 +29,15 @@ import { TranslatePipe } from '../../../shared/i18n/translate.pipe';
 import { LanguageService } from '../../../shared/i18n/language.service';
 import { TranslationKey } from '../../../shared/i18n/translations';
 import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
+import { DashboardService } from '../../../shared/services/dashboard.service';
+import { HoldingRate, STALE_AFTER_DAYS } from '../../../models/dashboard';
+import { NumPipe } from '../../../shared/pipes/money.pipe';
 
 @Component({
   selector: 'app-investment-list',
   standalone: true,
   imports: [
+    NumPipe,
     FormsModule, CurrencyPipe, DatePipe, NgClass,
     MatTableModule, MatButtonModule, MatIconModule, MatInputModule,
     MatFormFieldModule, MatPaginatorModule, MatCardModule, MatSnackBarModule,
@@ -52,12 +56,17 @@ export class InvestmentListComponent implements OnInit {
   private readonly snackBar = inject(MatSnackBar);
   private readonly dialog = inject(MatDialog);
   private readonly lang = inject(LanguageService);
+  private readonly dashboardService = inject(DashboardService);
+
+  /** Net (after IR) rate per active holding, keyed by investment id. */
+  netRates = signal<Map<string, HoldingRate>>(new Map());
+  readonly staleDays = STALE_AFTER_DAYS;
 
   readonly exportCsvUrl = this.service.getExportCsvUrl();
   readonly importCsvTemplateUrl = this.service.getImportCsvTemplateUrl();
   refreshingPrices = signal(false);
 
-  displayedColumns = ['institutionName', 'name', 'accountType', 'currency', 'amount', 'principal', 'rate', 'ticker', 'maturityDate', 'actions'];
+  displayedColumns = ['institutionName', 'name', 'accountType', 'currency', 'amount', 'principal', 'rate', 'netRate', 'ticker', 'maturityDate', 'actions'];
   allItems = signal<Investment[]>([]);
   dataSource = signal<Investment[]>([]);
   institutions = signal<FinancialInstitution[]>([]);
@@ -108,6 +117,7 @@ export class InvestmentListComponent implements OnInit {
 
   async loadData(): Promise<void> {
     this.loading.set(true);
+    void this.loadNetRates();
     try {
       const items = await this.service.getAll();
       this.allItems.set(items);
@@ -119,6 +129,19 @@ export class InvestmentListComponent implements OnInit {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  private async loadNetRates(): Promise<void> {
+    try {
+      const d = await this.dashboardService.getDashboard(1);
+      this.netRates.set(new Map(d.rates.map(r => [r.investmentId, r])));
+    } catch {
+      this.netRates.set(new Map());
+    }
+  }
+
+  staleText(days: number): string {
+    return this.lang.tf('rates.stale', { n: days });
   }
 
   applyFilters(): void {

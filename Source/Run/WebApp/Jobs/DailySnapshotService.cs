@@ -37,7 +37,7 @@ public sealed class DailySnapshotService(IServiceScopeFactory scopeFactory, ILog
                 return;
 
             var portfolio = scope.ServiceProvider.GetRequiredService<IPortfolioService>();
-            var today = DateTime.UtcNow.Date;
+            var today = WealthLedger.Infrastructure.Services.LocalClock.Today();
             var snapshots = await portfolio.GetSnapshotsAsync(ct);
             if (snapshots.Any(s => s.SnapshotDate.Date == today))
                 return;

@@ -47,6 +47,11 @@ public class OfxImportService : IOfxImportService
         return result!;
     }
 
+    internal static string DedupeKey(string? fitId, DateTime date, decimal amount, string? description) =>
+        string.IsNullOrWhiteSpace(fitId)
+            ? string.Create(CultureInfo.InvariantCulture, $"d|{date:yyyy-MM-dd}|{amount:F2}|{(description ?? "").Trim().ToUpperInvariant()}")
+            : string.Create(CultureInfo.InvariantCulture, $"f|{fitId.Trim()}|{date:yyyy-MM-dd}|{amount:F2}");
+
     private async Task<StatementImport> SaveImportAsync(List<ParsedTransaction> transactions, string fileName, StatementSource source)
     {
         var now = DateTime.UtcNow;
@@ -55,6 +60,16 @@ public class OfxImportService : IOfxImportService
         var existingImports = await _importRepository.GetAllAsync();
         var existing = existingImports.FirstOrDefault(i =>
             string.Equals(i.FileName, fileName, StringComparison.OrdinalIgnoreCase));
+
+        // The same statement saved under another name (or an overlapping period) must not double the spending.
+        // Compare against transactions from *other* imports only: two identical rows inside one file are real.
+        var knownKeys = (await _transactionRepository.GetAllAsync())
+            .Where(t => existing == null || t.StatementImportId != existing.Id)
+            .Select(t => DedupeKey(t.FitId, t.Date, t.Amount, t.Description))
+            .ToHashSet();
+        transactions = transactions
+            .Where(t => !knownKeys.Contains(DedupeKey(t.FitId, t.Date, t.Amount, t.Description)))
+            .ToList();
 
         if (existing != null)
         {

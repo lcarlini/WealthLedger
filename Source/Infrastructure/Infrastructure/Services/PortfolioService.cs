@@ -132,7 +132,7 @@ public class PortfolioService : IPortfolioService
             });
         }
 
-        var yearStart = new DateTime(DateTime.UtcNow.Year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var yearStart = new DateTime(LocalClock.Today().Year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         decimal PassiveToBrl(PassiveIncome p) => ToBrl(p.Amount, p.Currency);
         var passiveTotal = passive.Sum(PassiveToBrl);
         var passiveYtd = passive.Where(p => p.PaymentDate >= yearStart).Sum(PassiveToBrl);
@@ -152,7 +152,9 @@ public class PortfolioService : IPortfolioService
             i => ToBrl(i.Amount, i.Currency),
             totalBrl);
 
-        var estimatedAnnual = EstimatePortfolioAnnualReturn(investments, market);
+        // Shared with the dashboard: BRL-weighted, fixed income only (variable income has no assumed rate).
+        var estimatedAnnual = PortfolioReturnEstimator.FixedIncomeAnnualPercent(
+            investments, i => ToBrl(i.Amount, i.Currency), market.SelicPercentPerYear) ?? 0m;
         var benchmarks = BuildBenchmarks(estimatedAnnual, market);
         var rebalance = BuildRebalanceSuggestions(cashBrl, fixedBrl, variableBrl, totalBrl);
         var calendar = await BuildCalendarAsync(investments, institutions, passive, projectionYears * 12);
@@ -204,7 +206,7 @@ public class PortfolioService : IPortfolioService
         }
 
         var overview = await GetOverviewAsync(cancellationToken: cancellationToken);
-        var today = DateTime.UtcNow.Date;
+        var today = LocalClock.Today();
 
         var existing = (await _snapshotRepository.GetAllAsync())
             .FirstOrDefault(s => s.SnapshotDate.Date == today);
@@ -262,30 +264,6 @@ public class PortfolioService : IPortfolioService
             .ToList();
     }
 
-    private static decimal EstimatePortfolioAnnualReturn(List<Investment> investments, MarketDataResponse market)
-    {
-        if (investments.Count == 0) return 0;
-        var selic = market.SelicPercentPerYear ?? 10;
-        decimal weighted = 0;
-        decimal total = 0;
-        foreach (var inv in investments)
-        {
-            var weight = inv.Amount;
-            if (weight <= 0) continue;
-            total += weight;
-            decimal rate;
-            if (AccountTypeRules.IsVariableIncome(inv.AccountType))
-                rate = 0; // unknown; exclude from deterministic estimate weight by treating as 0 contribution to known yield
-            else if (inv.Currency == Currency.BRL)
-                rate = selic * (inv.CdiPercentage / 100);
-            else
-                rate = inv.AnnualRatePercent ?? 0;
-            weighted += weight * rate;
-        }
-
-        return total > 0 ? weighted / total : 0;
-    }
-
     private static List<BenchmarkComparisonItem> BuildBenchmarks(decimal portfolioEstimated, MarketDataResponse market)
     {
         var selic = market.SelicPercentPerYear ?? 0;
@@ -295,7 +273,7 @@ public class PortfolioService : IPortfolioService
         // Synthetic long-run equity/crypto expectations for comparison (user-adjustable conceptually).
         var items = new List<BenchmarkComparisonItem>
         {
-            MakeBenchmark("CDI", "CDI (Selic proxy)", selic, portfolioEstimated),
+            MakeBenchmark("CDI", "CDI", PortfolioReturnEstimator.CdiFromSelic(selic) ?? 0, portfolioEstimated),
             MakeBenchmark("IPCA", "IPCA (inflation)", ipca, portfolioEstimated),
             MakeBenchmark("POUPANCA", "Poupança", poupanca, portfolioEstimated),
             MakeBenchmark("IPCA+", "IPCA + 5%", ipca + 5, portfolioEstimated),
@@ -376,7 +354,7 @@ public class PortfolioService : IPortfolioService
         int monthsAhead)
     {
         var events = new List<CalendarEventItem>();
-        var today = DateTime.UtcNow.Date;
+        var today = LocalClock.Today();
         var end = today.AddMonths(Math.Max(1, monthsAhead));
 
         foreach (var inv in investments.Where(i => i.MaturityDate.HasValue))

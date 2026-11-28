@@ -8,9 +8,9 @@ import { MarketDataResponse } from '../../models/market-data';
 export class MarketDataService {
   private readonly http = inject(HttpClient);
 
-  async getMarketData(): Promise<MarketDataResponse> {
+  async getMarketData(force = false): Promise<MarketDataResponse> {
     const response = await firstValueFrom(
-      this.http.get<ApiResponse<MarketDataResponse>>('/api/market-data')
+      this.http.get<ApiResponse<MarketDataResponse>>('/api/market-data', force ? { params: { force: true } } : {})
     );
     return response.data;
   }
